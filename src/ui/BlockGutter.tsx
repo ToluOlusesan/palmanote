@@ -21,6 +21,7 @@ import {
   selectBlock,
   type BlockInfo,
 } from '../editor/blocks.ts';
+import { zoomOf } from '../editor/pagination.ts';
 import { BlockMenu } from './BlockMenu.tsx';
 import { carryBlock, clearLifts } from './blockLift.ts';
 import { beginListDrag, endListDrag } from './listDrop.ts';
@@ -309,8 +310,11 @@ export function BlockGutter({ editor }: { editor: Editor | null }) {
       ? parsed
       : Number.parseFloat(style.fontSize) * FALLBACK_LINE;
 
-    const top = box.top - frame.top + line / 2;
-    const left = columnOf(dom).getBoundingClientRect().left - frame.left;
+    // Client rects come back scaled when page view zooms the sheet to fit;
+    // the gutter is placed in the sheet's own, unscaled pixels.
+    const zoom = zoomOf(sheet);
+    const top = (box.top - frame.top) / zoom + line / 2;
+    const left = (columnOf(dom).getBoundingClientRect().left - frame.left) / zoom;
     setSpot((current) => {
       if (!current) return current;
       const moved = Math.abs(current.top - top) > 0.5 || current.left === null

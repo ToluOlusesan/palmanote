@@ -1,10 +1,19 @@
 import { EditorContent, type Editor } from '@tiptap/react';
 import { CaretLeft, CaretRight, ClockCounterClockwise, FileText } from '@phosphor-icons/react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type RefObject,
+} from 'react';
 
-import { setPagination } from '../editor/pagination.ts';
+import { repaginate, setPagination } from '../editor/pagination.ts';
 import { useDocumentEditor } from '../editor/useDocumentEditor.ts';
 import { useLibrary } from '../state/library.tsx';
+import { PAPERS, usePaper } from '../state/paper.ts';
 import { useTabs } from '../state/tabs.tsx';
 import { Backlinks } from './Backlinks.tsx';
 import { BlockGutter } from './BlockGutter.tsx';
@@ -70,8 +79,9 @@ function useDebouncedTitle(id: string | null, stored: string) {
 const PAGE_VIEW = 'palmanote:page-view';
 
 /**
- * Page view: the writing as a sheet of US Letter, at true size, with Word's
- * default inch of margin and a mark wherever a page would end.
+ * Page view: the writing on a sheet of the paper chosen in Settings (A4 or
+ * US Letter), at true size, with Word's default inch of margin and a mark
+ * wherever a page would end. Scaled down, never squeezed, in a narrow window.
  *
  * Word calls it Print Layout and puts it on Ctrl+Alt+P, so this does too. Text
  * that would cross the end of a page moves to the top of the next one, a line
@@ -118,7 +128,7 @@ function PageBar({
 }: {
   editor: Editor | null;
   rail?: RailControl;
-  pageView?: { on: boolean; toggle: () => void };
+  pageView?: { on: boolean; toggle: () => void; paper: string };
   /** The page's own history. Here because it is about the page. */
   onOpenHistory?: () => void;
 }) {
@@ -185,7 +195,7 @@ function PageBar({
           className={`tool page-view-toggle${pageView.on ? ' is-active' : ''}`}
           aria-label="Page view"
           aria-pressed={pageView.on}
-          title="Page view — Ctrl+Alt+P"
+          title={`Page view, ${pageView.paper} — Ctrl+Alt+P (paper size in Settings)`}
           onMouseDown={(event) => event.preventDefault()}
           onClick={pageView.toggle}
         >
@@ -232,12 +242,19 @@ export function EditorPane({
   const { editor, characters, words: liveWords, restore, flush } = useDocumentEditor(doc?.id ?? null, scrollHost);
   const title = useDebouncedTitle(doc?.id ?? null, doc?.title ?? '');
   const [pageView, togglePageView] = usePageView();
+  const [paper] = usePaper();
+  const sheetSize = PAPERS[paper];
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const heldSelection = useRef<HeldSelection | null>(null);
 
   useEffect(() => {
     if (editor) setPagination(editor, pageView);
   }, [editor, pageView]);
+
+  // A different paper is a different page: lay the breaks out again.
+  useEffect(() => {
+    if (editor && pageView) repaginate(editor);
+  }, [editor, pageView, paper]);
 
   useEffect(() => {
     flushRef.current = flush;
@@ -302,11 +319,18 @@ export function EditorPane({
   const sessionDelta = library.totalWords - sessionBaseline;
 
   return (
-    <main className={`editor${pageView ? ' is-page-view' : ''}`}>
+    <main
+      className={`editor${pageView ? ' is-page-view' : ''}`}
+      style={
+        pageView
+          ? ({ '--page-width': `${sheetSize.width}in`, '--page-length': `${sheetSize.height}in` } as CSSProperties)
+          : undefined
+      }
+    >
       <PageBar
         editor={editor}
         rail={rail}
-        pageView={{ on: pageView, toggle: togglePageView }}
+        pageView={{ on: pageView, toggle: togglePageView, paper: sheetSize.label }}
         onOpenHistory={onOpenHistory}
       />
 

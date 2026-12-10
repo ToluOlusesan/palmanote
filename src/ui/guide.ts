@@ -60,7 +60,7 @@ export const GUIDE: GuideSection[] = [
       { keys: 'Ctrl + Alt + 0', what: 'Back to ordinary text' },
       { keys: 'Ctrl + Shift + L / E / R / J', what: 'Align left, centre, right, or justify' },
       { what: 'Text colour and size — select words, then the A and the number in the bar' },
-      { keys: 'Ctrl + Alt + P', what: 'Page view — the page as a sheet of paper, with where each page ends' },
+      { keys: 'Ctrl + Alt + P', what: 'Page view — the page on A4 or Letter (Settings), broken where the paper ends' },
       { keys: '- ', what: 'Bulleted list' },
       { keys: '1. ', what: 'Numbered list' },
       { keys: '[] ', what: 'To-do list, with real checkboxes' },
@@ -78,7 +78,7 @@ export const GUIDE: GuideSection[] = [
     intro:
       'Four highlights: yellow, green, blue and red. Reach them from the highlighter in the page bar, or from the bar that appears when you select text.',
     rows: [
-      { keys: 'Ctrl + Shift + H', what: 'Yellow, straight away' },
+      { keys: 'Ctrl + Shift + H', what: 'Yellow, straight away, on the words selected' },
       { what: 'Picking the colour a run already has takes it off again.' },
       { what: 'Picking a different one recolours it in place.' },
       { what: 'None — take the highlight off whatever colour it is' },
@@ -265,7 +265,7 @@ export const GUIDE: GuideSection[] = [
     intro:
       'Every page keeps its own history, saved for you as you write. There is nothing to remember to press.',
     rows: [
-      { keys: 'Ctrl + Shift + H', what: 'Open the history of the page you are in' },
+      { keys: 'Ctrl + Shift + H', what: 'Open the history of the page you are in (with no words selected)' },
       { what: 'A version is kept roughly every couple of minutes of active writing.' },
       { what: 'Pick one from the list to read it in full, laid out exactly as it was.' },
       { what: 'Restore puts it back — and keeps where you are now as its own version first.' },
@@ -284,13 +284,15 @@ export const GUIDE: GuideSection[] = [
       { keys: 'Ctrl + S', what: 'Save the page back to its Word document — or save it as one (desktop)' },
       { keys: 'Ctrl + Shift + S', what: 'Export' },
       { what: 'The file is named after the page you are in. Change it in the Save as field before exporting.' },
-      { keys: 'Ctrl + Shift + I', what: 'Import — Word documents, markdown, or a PDF to read alongside' },
+      { keys: 'Ctrl + Shift + I', what: 'Import — Word documents, markdown, or a PDF to read beside the page' },
       { what: 'It asks two things: what kind of file, and how much of your library.' },
       { what: 'Word document — opens in Word and Google Docs, with real heading styles.' },
       { what: 'Manuscript format — a switch under Word: double-spaced, running header, title page, chapters starting on new pages.' },
       { what: 'Markdown — one page comes out as one file; more than one comes out as folders mirroring your pages.' },
       { what: 'Everything — the markdown tree, the picture files, and the complete raw database.' },
-      { what: 'PDF — on the desktop app, written straight to a file, laid out as it is on screen.' },
+      { what: 'PDF — on the desktop app, written straight to a file on the paper chosen in Settings.' },
+      { what: 'Reading a PDF: drop it on the window, or open it, and it sits beside the page. Drag its edge to resize; the arrows read it over the whole window, Esc brings the page back.' },
+      { what: 'PDFs read lately are listed in the File menu (desktop).' },
     ],
     aside:
       '“Everything” is the escape hatch and sits with the rest rather than hidden away. Someone with that folder and no copy of PalmaNote can rebuild what was here, by hand if they have to. On the desktop app a copy of the whole library is also written to your Documents folder each night, and the last thirty are kept.',

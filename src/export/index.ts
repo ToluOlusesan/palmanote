@@ -8,6 +8,7 @@ import { extensionFor, fromBase64 } from '../editor/assets.ts';
 import type { PalmaNoteStore } from '../data/store.ts';
 import type { DocxPreset, ManuscriptDetails } from './docx.ts';
 import { markdownFromDoc } from './markdown.ts';
+import { paperSize } from '../state/paper.ts';
 import {
   assetIdsIn,
   attachAssets,
@@ -109,7 +110,7 @@ export async function buildExport(
             path: `${base}${request.preset === 'manuscript' ? ' (manuscript)' : ''}.docx`,
             // The one format that swallows its pictures whole, so there is no
             // assets folder beside it to lose on the way to an editor.
-            data: await docxFromWalk(walk, request.preset, request.details, assets),
+            data: await docxFromWalk(walk, request.preset, request.details, assets, paperSize()),
           },
         ],
       };

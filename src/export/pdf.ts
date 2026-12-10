@@ -3,6 +3,7 @@ import { generateHTML, type JSONContent } from '@tiptap/core';
 import { bridge, type WriteExportOutcome } from '../data/bridge.ts';
 import type { PalmaNoteStore } from '../data/store.ts';
 import { preloadAssets, resolveAssetImages } from '../editor/assets.ts';
+import { paperSize } from '../state/paper.ts';
 import { extensions } from '../editor/extensions.ts';
 import { assetIdsIn, safeFileName, walkScope, type ExportScope } from './walk.ts';
 
@@ -69,7 +70,8 @@ export async function exportPdf(
   if (!bridge?.printPdf) throw new Error('PDF export needs the desktop app.');
   const unmount = await mountPrintRoot(store, scope);
   try {
-    return await bridge.printPdf(`${safeFileName(name, 'PalmaNote')}.pdf`);
+    const { width, height } = paperSize();
+    return await bridge.printPdf(`${safeFileName(name, 'PalmaNote')}.pdf`, { width, height });
   } finally {
     unmount();
   }

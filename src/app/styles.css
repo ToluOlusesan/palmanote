@@ -4865,7 +4865,8 @@ mark[data-tone='red'] {
 
 /* The name field's note sits under an input rather than beside a checkbox, so
    it needs the air the grid would otherwise have given it. */
-.field .text-field + .setting-note {
+.field .text-field + .setting-note,
+.segmented + .paper-note {
   margin-top: 0.4rem;
 }
 
@@ -4917,21 +4918,86 @@ mark[data-tone='red'] {
 
 /* Fills the card the writing usually occupies, rather than opening a second
    window. Edge's own viewer does the rendering inside the frame. */
+/*
+  The PDF reader — see PdfReader.tsx. Beside the page it takes the second
+  column of .main, the one the notes rail uses (the rail steps aside while a
+  PDF is open: two things in one column is neither of them readable). Over
+  the page it spans both columns above the writing, which stays laid out
+  underneath so coming back to it is instant and nothing re-paginates.
+*/
+.main.has-reader {
+  grid-template-columns: minmax(0, 1fr) var(--reader-width, min(46%, 40rem));
+}
+
+.main.is-dragging-reader {
+  transition: none;
+}
+
 .reader {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  grid-row: 2;
   z-index: 3;
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   background: var(--page);
   border-radius: var(--radius);
+  box-shadow: var(--shadow-pop);
   overflow: hidden;
+}
+
+.reader.is-side {
+  grid-column: 2;
+  margin-left: 0.6rem;
+}
+
+.reader.is-full {
+  grid-column: 1 / -1;
+}
+
+/* The divider: a strip down the reader's left edge, in the gap between it and
+   the page, that shows itself only when a pointer finds it. */
+.reader-divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.reader-divider::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 4px;
+  height: 2.5rem;
+  border-radius: var(--r-pill);
+  background: var(--faint);
+  opacity: 0;
+  translate: 0 -50%;
+  transition: opacity var(--quick) var(--ease);
+}
+
+.reader-divider:hover::after,
+.reader.is-dragging .reader-divider::after {
+  opacity: 0.7;
+}
+
+/* The frame would swallow the pointer the moment the drag crossed it. */
+.reader.is-dragging .reader-frame {
+  pointer-events: none;
 }
 
 .reader-bar {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.25rem;
   height: var(--topbar);
   padding: 0 0.5rem 0 0.9rem;
   border-bottom: 1px solid var(--hairline);
@@ -5541,18 +5607,26 @@ mark[data-tone='red'] {
 /*
   Page view — see usePageView in EditorPane.tsx.
 
-  The page is US Letter at true size: 96 CSS pixels to the inch, so 8.5in is
-  the width Word's own page is drawn at 100%, and the inch of padding is
-  Word's default margin. The desk around it is a step off the page so the
-  sheet reads as paper lying on something. Every 11 inches a band of the desk
-  shows through: that is where the page ends in the .docx and in the PDF.
-  Text never runs through it: pagination.ts puts a spacer in front of the
-  first line that would cross a cut, which carries it to the next page's top
-  margin.
+  The page is the paper chosen in Settings (A4 or US Letter — state/paper.ts)
+  at true size: 96 CSS pixels to the inch, with Word's default inch of margin
+  on every side. EditorPane sets --page-width and --page-length from it, and
+  the .docx and the PDF are set on the same sheet. The desk around it is a
+  step off the page so the sheet reads as paper lying on something. At the
+  end of every page a band of the desk shows through: that is where the page
+  ends on paper. Text never runs through it: pagination.ts puts a spacer in
+  front of the first line that would cross a cut, which carries it to the
+  next page's top margin.
+
+  The sheet is never narrower than the paper. In a window with less room than
+  that, pagination.ts zooms the whole page down instead, the way Word fits a
+  page to the window — squeezing it kept the inch margins and wrapped the
+  text to a third of a page. --page-count rounds the sheet up to whole pages,
+  so the last page is a page and not a stub.
 */
 .editor.is-page-view {
   --desk: #f2f2f3;
-  --page-length: 11in;
+  --page-width: 8.27in;
+  --page-length: 11.69in;
   background: var(--desk);
 }
 
@@ -5562,9 +5636,10 @@ mark[data-tone='red'] {
 
 .editor.is-page-view .sheet {
   flex: none;
-  width: calc(100% - 3rem);
-  max-width: 8.5in;
-  min-height: var(--page-length);
+  box-sizing: border-box;
+  width: var(--page-width);
+  max-width: var(--page-width);
+  min-height: calc(var(--page-length) * var(--page-count, 1));
   margin: 1.25rem auto 3rem;
   padding: 1in;
   border-radius: 3px;
@@ -5579,6 +5654,11 @@ mark[data-tone='red'] {
   transition:
     max-width var(--spring-time) var(--spring),
     padding var(--spring-time) var(--spring);
+}
+
+/* pagination.ts measures the page as it would be without its breaks. */
+.sheet.is-measuring-pages .page-spacer {
+  display: none;
 }
 
 .page-view-toggle {
@@ -5601,7 +5681,7 @@ mark[data-tone='red'] {
 .segmented {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(var(--segments, 3), 1fr);
   padding: 3px;
   margin-top: 0.15rem;
   border-radius: var(--r-pill);
@@ -5614,7 +5694,7 @@ mark[data-tone='red'] {
   top: 3px;
   bottom: 3px;
   left: 3px;
-  width: calc((100% - 6px) / 3);
+  width: calc((100% - 6px) / var(--segments, 3));
   border-radius: var(--r-pill);
   background: var(--page);
   box-shadow: 0 1px 3px rgb(0 0 0 / 12%), 0 0 0 0.5px rgb(0 0 0 / 5%);

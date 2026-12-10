@@ -26,9 +26,9 @@ import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 
 type Spacer = { pos: number; height: number; block: boolean };
 
-type PaginationState = { enabled: boolean; decorations: DecorationSet; spacers: Spacer[] };
+type PaginationState = { decorations: DecorationSet; spacers: Spacer[] };
 
-type Meta = { enabled?: boolean; spacers?: Spacer[] };
+type Meta = { spacers: Spacer[] };
 
 const paginationKey = new PluginKey<PaginationState>('palmanotePagination');
 
@@ -80,21 +80,53 @@ function inches(value: string, fallback: number): number {
   return match[2] === 'px' ? n : n * INCH;
 }
 
-/** Where the breaks fall, measured on a layout that has none. */
-function measure(view: EditorView): Spacer[] {
-  const sheet = view.dom.closest<HTMLElement>('.sheet');
-  if (!sheet) return [];
-  const sheetStyle = getComputedStyle(sheet);
-  const pageLength = inches(sheetStyle.getPropertyValue('--page-length'), 11 * INCH);
-  const margin = parseFloat(sheetStyle.paddingTop) || INCH;
-  const contentHeight = pageLength - 2 * margin;
-  if (contentHeight <= 0) return [];
-  const origin = sheet.getBoundingClientRect().top;
+/** Room left either side of the page when it is scaled down to fit. */
+const DESK_GUTTER = 24;
+/** Smaller than this and the page is unreadable; scroll sideways instead. */
+const MIN_ZOOM = 0.4;
 
-  /** The bottom of the writing area on the page that `y` falls on. */
-  const page = (y: number) => Math.max(0, Math.floor((y - origin) / pageLength));
-  const contentBottom = (k: number) => origin + k * pageLength + pageLength - margin;
-  const nextContentTop = (k: number) => origin + (k + 1) * pageLength + margin;
+/** The sheet's own zoom, as the engine applies it to its client rects. */
+export function zoomOf(element: HTMLElement): number {
+  const z = (element as HTMLElement & { currentCSSZoom?: number }).currentCSSZoom;
+  return typeof z === 'number' && z > 0 ? z : 1;
+}
+
+interface Geometry {
+  /** The sheet's top, in client pixels. */
+  origin: number;
+  /** Client pixels per CSS pixel inside the sheet. */
+  zoom: number;
+  pageLength: number;
+  margin: number;
+  contentHeight: number;
+}
+
+function geometryOf(sheet: HTMLElement): Geometry | null {
+  const style = getComputedStyle(sheet);
+  const pageLength = inches(style.getPropertyValue('--page-length'), 11 * INCH);
+  const margin = parseFloat(style.paddingTop) || INCH;
+  const contentHeight = pageLength - 2 * margin;
+  if (contentHeight <= 0) return null;
+  return { origin: sheet.getBoundingClientRect().top, zoom: zoomOf(sheet), pageLength, margin, contentHeight };
+}
+
+/**
+ * Where the breaks fall, measured on a layout that has none.
+ *
+ * Everything is worked in the sheet's own CSS pixels — the page is scaled
+ * down to fit a narrow window, and its client rects come back scaled with it.
+ */
+function measure(view: EditorView, sheet: HTMLElement): Spacer[] {
+  const g = geometryOf(sheet);
+  if (!g) return [];
+  const { pageLength, margin, contentHeight, zoom } = g;
+  /** A client y as a distance down the sheet, in the sheet's pixels. */
+  const local = (clientY: number) => (clientY - g.origin) / zoom;
+
+  /** The page that sheet offset `y` falls on. */
+  const page = (y: number) => Math.max(0, Math.floor(y / pageLength));
+  const contentBottom = (k: number) => k * pageLength + pageLength - margin;
+  const nextContentTop = (k: number) => (k + 1) * pageLength + margin;
 
   const spacers: Spacer[] = [];
   // How far everything has moved down so far, on top of the measured layout.
@@ -103,6 +135,12 @@ function measure(view: EditorView): Spacer[] {
   const textblock = (node: PMNode, pos: number, element: HTMLElement) => {
     const rect = element.getBoundingClientRect();
     if (rect.height === 0) return;
+    const top = local(rect.top) + shift;
+    const bottom = local(rect.bottom) + shift;
+    // Most blocks sit wholly inside one page. Their box says so without
+    // asking where any of their lines are, which is the expensive part.
+    if (bottom <= contentBottom(page(top))) return;
+
     const style = getComputedStyle(element);
     const lineHeight = parseFloat(style.lineHeight);
     const start = pos + 1;
@@ -111,17 +149,18 @@ function measure(view: EditorView): Spacer[] {
     /** The line box around position `p`, as laid out without spacers. */
     const line = (p: number) => {
       const c = view.coordsAtPos(p, 1);
-      const lead = Number.isFinite(lineHeight) ? Math.max(0, (lineHeight - (c.bottom - c.top)) / 2) : 0;
-      return { top: c.top - lead, bottom: c.bottom + lead };
+      const glyphTop = local(c.top);
+      const glyphBottom = local(c.bottom);
+      const lead = Number.isFinite(lineHeight) ? Math.max(0, (lineHeight - (glyphBottom - glyphTop)) / 2) : 0;
+      return { top: glyphTop - lead, bottom: glyphBottom + lead };
     };
 
     // An empty paragraph has no text to measure; its own box is its line.
     if (node.content.size === 0) {
-      const top = rect.top + parseFloat(style.paddingTop) + shift;
-      const k = page(top);
-      const bottom = rect.bottom - parseFloat(style.paddingBottom) + shift;
-      if (bottom > contentBottom(k)) {
-        const height = nextContentTop(k) - top;
+      const lineTop = top + parseFloat(style.paddingTop);
+      const k = page(lineTop);
+      if (bottom - parseFloat(style.paddingBottom) > contentBottom(k)) {
+        const height = nextContentTop(k) - lineTop;
         spacers.push({ pos: start, height, block: false });
         shift += height;
       }
@@ -144,8 +183,8 @@ function measure(view: EditorView): Spacer[] {
         if (line(mid).bottom + shift > cut) hi = mid;
         else lo = mid + 1;
       }
-      const top = line(lo).top + shift;
-      const height = nextContentTop(k) - top;
+      const lineTop = line(lo).top + shift;
+      const height = nextContentTop(k) - lineTop;
       if (height <= 0) {
         // Already past this page; look again from the page it is on.
         if (lo === from) return;
@@ -160,10 +199,11 @@ function measure(view: EditorView): Spacer[] {
 
   const unit = (element: HTMLElement, pos: number) => {
     const rect = element.getBoundingClientRect();
-    if (rect.height === 0 || rect.height > contentHeight) return;
-    const top = rect.top + shift;
+    const tall = rect.height / zoom;
+    if (tall === 0 || tall > contentHeight) return;
+    const top = local(rect.top) + shift;
     const k = page(top);
-    if (rect.bottom + shift <= contentBottom(k)) return;
+    if (top + tall <= contentBottom(k)) return;
     const height = nextContentTop(k) - top;
     if (height <= 0) return;
     // A block spacer sits between this and the block before it, which
@@ -192,22 +232,97 @@ function measure(view: EditorView): Spacer[] {
   return spacers.map((s) => ({ ...s, height: Math.round(s.height * 100) / 100 }));
 }
 
+/**
+ * Scales the page down when the window is narrower than the paper, the way
+ * Word zooms to page width. Squeezing it instead — what page view used to do —
+ * kept the inch margins and wrapped the text to a third of a page, so the
+ * lines on screen had nothing to do with the lines on paper.
+ */
+function fit(sheet: HTMLElement): void {
+  const desk = sheet.parentElement;
+  if (!desk) return;
+  const pageWidth = inches(getComputedStyle(sheet).getPropertyValue('--page-width'), 8.5 * INCH);
+  const room = desk.clientWidth - 2 * DESK_GUTTER;
+  const zoom = Math.max(MIN_ZOOM, Math.min(1, room / pageWidth));
+  const next = zoom >= 0.999 ? '' : zoom.toFixed(3);
+  if (sheet.style.zoom !== next) sheet.style.zoom = next;
+}
+
+/** Every page drawn whole, the last one included, the way paper comes. */
+function countPages(sheet: HTMLElement): void {
+  const g = geometryOf(sheet);
+  if (!g) return;
+  let bottom = 0;
+  for (const child of sheet.children) {
+    if (!(child instanceof HTMLElement) || getComputedStyle(child).position === 'absolute') continue;
+    bottom = Math.max(bottom, (child.getBoundingClientRect().bottom - g.origin) / g.zoom);
+  }
+  const pages = String(Math.max(1, Math.ceil((bottom + g.margin - 1) / g.pageLength)));
+  if (sheet.style.getPropertyValue('--page-count') !== pages) sheet.style.setProperty('--page-count', pages);
+}
+
+/** Page view on or off, per editor view. */
+const wanted = new WeakMap<EditorView, boolean>();
+
 class PaginationView {
   private frame: number | null = null;
   private readonly observer: ResizeObserver;
+  /**
+   * Found on first use rather than in the constructor: Tiptap builds the
+   * editor before it puts it in the page, so there is no sheet around it yet.
+   */
+  private sheet: HTMLElement | null = null;
+
+  /**
+   * On the view, not in the editor state: opening another page swaps in a
+   * fresh state (or a stashed one), and a flag kept there went back to off
+   * every time — the sheet stayed drawn as paper while the text ran straight
+   * through the page ends.
+   */
+  private enabled: boolean;
 
   constructor(private readonly view: EditorView) {
+    // A plugin view is rebuilt when the plugins are reconfigured; the
+    // choice outlives it.
+    this.enabled = wanted.get(view) ?? false;
     this.observer = new ResizeObserver(() => this.schedule());
     this.observer.observe(view.dom);
-    // The sheet's width and padding spring when page view turns on.
-    view.dom.closest('.sheet')?.addEventListener('transitionend', this.schedule);
     void document.fonts?.ready.then(() => this.schedule());
+    this.schedule();
+  }
+
+  private sheetOf(): HTMLElement | null {
+    const sheet = this.view.dom.closest<HTMLElement>('.sheet');
+    if (sheet === this.sheet) return sheet;
+    this.detach();
+    this.sheet = sheet;
+    if (sheet) {
+      // The window, the sidebar or the notes rail changing the room the page
+      // has, which is what its zoom is worked out from.
+      if (sheet.parentElement) this.observer.observe(sheet.parentElement);
+      // The sheet's width and padding spring when page view turns on.
+      sheet.addEventListener('transitionend', this.schedule);
+    }
+    return sheet;
+  }
+
+  private detach() {
+    const { sheet } = this;
+    if (!sheet) return;
+    if (sheet.parentElement) this.observer.unobserve(sheet.parentElement);
+    sheet.removeEventListener('transitionend', this.schedule);
+    sheet.style.zoom = '';
+    sheet.style.removeProperty('--page-count');
+  }
+
+  setEnabled(enabled: boolean) {
+    if (enabled === this.enabled) return;
+    this.enabled = enabled;
+    this.schedule();
   }
 
   update(view: EditorView, previous: EditorState) {
-    const now = paginationKey.getState(view.state);
-    const before = paginationKey.getState(previous);
-    if (view.state.doc !== previous.doc || now?.enabled !== before?.enabled) this.schedule();
+    if (view.state.doc !== previous.doc) this.schedule();
   }
 
   schedule = () => {
@@ -221,22 +336,29 @@ class PaginationView {
   private run() {
     const { view } = this;
     const state = paginationKey.getState(view.state);
-    if (!state) return;
-    if (!state.enabled) {
+    const sheet = this.sheetOf();
+    if (!state || !sheet) return;
+    if (!this.enabled) {
+      sheet.style.zoom = '';
+      sheet.style.removeProperty('--page-count');
       if (state.spacers.length) this.set([]);
       return;
     }
-    const scroller = view.dom.closest<HTMLElement>('.sheet')?.parentElement ?? null;
-    const scrollTop = findScroller(scroller)?.scrollTop;
-    const old = state.spacers;
-    if (old.length) this.set([]);
-    const next = measure(view);
-    if (sameSpacers(old, next)) {
-      if (old.length) this.set(old);
-    } else {
-      this.set(next);
+    const host = findScroller(sheet.parentElement);
+    const scrollTop = host?.scrollTop;
+    fit(sheet);
+    // Measured with the spacers taken out of the layout by a class rather
+    // than by two transactions: typing used to redraw every break twice a
+    // keystroke just to look at the page without them.
+    sheet.classList.add('is-measuring-pages');
+    let next: Spacer[];
+    try {
+      next = measure(view, sheet);
+    } finally {
+      sheet.classList.remove('is-measuring-pages');
     }
-    const host = findScroller(scroller);
+    if (!sameSpacers(state.spacers, next)) this.set(next);
+    countPages(sheet);
     if (host && scrollTop !== undefined && host.scrollTop !== scrollTop) host.scrollTop = scrollTop;
   }
 
@@ -248,7 +370,7 @@ class PaginationView {
   destroy() {
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.observer.disconnect();
-    this.view.dom.closest('.sheet')?.removeEventListener('transitionend', this.schedule);
+    this.detach();
   }
 }
 
@@ -262,6 +384,8 @@ function findScroller(from: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
+const views = new WeakMap<EditorView, PaginationView>();
+
 export const Pagination = Extension.create({
   name: 'palmanotePagination',
 
@@ -270,18 +394,11 @@ export const Pagination = Extension.create({
       new Plugin<PaginationState>({
         key: paginationKey,
         state: {
-          init: () => ({ enabled: false, decorations: DecorationSet.empty, spacers: [] }),
+          init: () => ({ decorations: DecorationSet.empty, spacers: [] }),
           apply(tr, value, _old, state) {
             const meta = tr.getMeta(paginationKey) as Meta | undefined;
-            if (meta?.enabled !== undefined && meta.enabled !== value.enabled) {
-              // Turning it off drops the spacers at once; turning it on
-              // waits for the view to measure.
-              return meta.enabled
-                ? { ...value, enabled: true }
-                : { enabled: false, decorations: DecorationSet.empty, spacers: [] };
-            }
-            if (meta?.spacers) {
-              return { ...value, spacers: meta.spacers, decorations: decorationsFor(state, meta.spacers) };
+            if (meta) {
+              return { spacers: meta.spacers, decorations: decorationsFor(state, meta.spacers) };
             }
             if (!tr.docChanged) return value;
             // Until the next measurement, the old breaks ride along with the
@@ -289,13 +406,17 @@ export const Pagination = Extension.create({
             const spacers = value.spacers
               .map((s) => ({ ...s, pos: tr.mapping.map(s.pos, -1) }))
               .filter((s) => s.pos <= state.doc.content.size);
-            return { ...value, spacers, decorations: value.decorations.map(tr.mapping, tr.doc) };
+            return { spacers, decorations: value.decorations.map(tr.mapping, tr.doc) };
           },
         },
         props: {
           decorations: (state) => paginationKey.getState(state)?.decorations,
         },
-        view: (view) => new PaginationView(view),
+        view: (view) => {
+          const paginated = new PaginationView(view);
+          views.set(view, paginated);
+          return paginated;
+        },
       }),
     ];
   },
@@ -304,8 +425,12 @@ export const Pagination = Extension.create({
 /** Page view on or off, for this editor. */
 export function setPagination(editor: Editor, enabled: boolean) {
   if (editor.isDestroyed) return;
-  const current = paginationKey.getState(editor.state);
-  if (current?.enabled === enabled) return;
-  const meta: Meta = { enabled };
-  editor.view.dispatch(editor.state.tr.setMeta(paginationKey, meta).setMeta('addToHistory', false));
+  wanted.set(editor.view, enabled);
+  views.get(editor.view)?.setEnabled(enabled);
+}
+
+/** Lays the breaks out again — after the paper changes, say. */
+export function repaginate(editor: Editor) {
+  if (editor.isDestroyed) return;
+  views.get(editor.view)?.schedule();
 }

@@ -53,7 +53,8 @@ export function createTauriBridge(): PalmaNoteBridge {
     pickImport: (folder) => invoke('pick_import', { folder }),
     restoreSnapshot: () => invoke('restore_snapshot'),
     pickPdf: () => invoke('pick_pdf'),
-    printPdf: (fileName: string) => invoke('print_pdf', { fileName }),
+    printPdf: (fileName: string, page?: { width: number; height: number }) =>
+      invoke('print_pdf', { fileName, pageWidth: page?.width ?? null, pageHeight: page?.height ?? null }),
     openDocument: () => invoke<OpenedDocument | null>('open_document'),
     launchDocuments: () => invoke<string[]>('launch_documents'),
     readDocument: (path: string) => invoke<OpenedDocument>('read_document', { path }),

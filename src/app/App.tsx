@@ -5,13 +5,12 @@ import {
   Question,
   Sidebar,
 } from '@phosphor-icons/react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 
 import type { Editor } from '@tiptap/react';
 
 import { clearComment, selectComment, setCommentColour } from '../editor/Comment.ts';
 import { bridge, isDesktop } from '../data/bridge.ts';
-import { ActivityDialog } from '../ui/ActivityDialog.tsx';
 import { LibraryProvider, useLibrary } from '../state/library.tsx';
 import { useTabClaim } from '../state/soleTab.ts';
 import { TabsProvider, useTabs } from '../state/tabs.tsx';
@@ -19,15 +18,24 @@ import { useStickies } from '../state/stickies.ts';
 import { useTheme } from '../state/theme.ts';
 import { writingSettings } from '../state/writingSettings.ts';
 import { EditorPane } from '../ui/EditorPane.tsx';
-import { ExportDialog } from '../ui/ExportDialog.tsx';
-import { GuideDialog } from '../ui/GuideDialog.tsx';
-import { ImportDialog } from '../ui/ImportDialog.tsx';
-import { PdfReader, type OpenPdf } from '../ui/PdfReader.tsx';
+import { PdfReader } from '../ui/PdfReader.tsx';
+import {
+  forgetPdf,
+  isPdfFile,
+  pdfFromFile,
+  readerMode,
+  readerWidth,
+  recentPdfs,
+  rememberPdf,
+  setReaderMode,
+  setReaderWidth,
+  type OpenPdf,
+  type ReaderMode,
+} from '../state/pdfs.ts';
 import { SettingsDialog } from '../ui/SettingsDialog.tsx';
 import { StickyNotes } from '../ui/StickyNotes.tsx';
 import { TabStrip } from '../ui/TabStrip.tsx';
 import { TreePane } from '../ui/TreePane.tsx';
-import { TrashPane } from '../ui/TrashPane.tsx';
 import { Tutorial, tourSeen } from '../ui/Tutorial.tsx';
 import { Palette } from '../ui/Palette.tsx';
 import { Welcome } from '../ui/Welcome.tsx';
@@ -36,6 +44,17 @@ import { DuplicateTab, NarrowScreen, StorageNote, useNarrowScreen } from '../ui/
 import { Notices, notify } from '../ui/Notice.tsx';
 import { RowMenu, type MenuItem } from '../ui/RowMenu.tsx';
 import { openDocument, pickAndOpen, saveToDisk, type OpenTarget } from '../state/diskFiles.ts';
+
+/*
+  Opened now and then, never at launch: each is fetched the first time it is
+  asked for, so starting the app parses the writing surface and not the Word
+  exporter, the import planner or the charts.
+*/
+const ActivityDialog = lazy(() => import('../ui/ActivityDialog.tsx').then((m) => ({ default: m.ActivityDialog })));
+const ExportDialog = lazy(() => import('../ui/ExportDialog.tsx').then((m) => ({ default: m.ExportDialog })));
+const GuideDialog = lazy(() => import('../ui/GuideDialog.tsx').then((m) => ({ default: m.GuideDialog })));
+const ImportDialog = lazy(() => import('../ui/ImportDialog.tsx').then((m) => ({ default: m.ImportDialog })));
+const TrashPane = lazy(() => import('../ui/TrashPane.tsx').then((m) => ({ default: m.TrashPane })));
 
 /**
  * Two questions the browser build has to answer before anything reads the
@@ -90,6 +109,8 @@ function Workspace() {
   // and the greeting is the door.
   const [touring, setTouring] = useState(() => !tourSeen());
   const [pdf, setPdf] = useState<OpenPdf | null>(null);
+  const [pdfMode, setPdfMode] = useState<ReaderMode>(readerMode);
+  const [pdfWidth, setPdfWidth] = useState(readerWidth);
   const [trashOpen, setTrashOpen] = useState(false);
   const theme = useTheme();
   // Owned here rather than in the editor pane: the rail is a fixed column
@@ -226,13 +247,87 @@ function Workspace() {
 
   // History is per page, and there is no page behind the greeting or under the
   // PDF reader. The button says so rather than opening onto nothing.
-  const canBrowseHistory = ready && !greeting && !pdf && library.selectedId !== null;
+  // A PDF beside the page leaves the page in reach; one over the whole window
+  // covers it, and with no page open there is nothing to sit beside.
+  const pageOpen = ready && !greeting && library.selectedId !== null;
+  const pdfCovers = pdf !== null && (pdfMode === 'full' || !pageOpen);
+  const canBrowseHistory = pageOpen && !pdfCovers;
 
   /*
     Files on disk, the way Word has them: Ctrl+O, Ctrl+S, and a document
     double-clicked in Explorer — at launch, or handed to this window by a
     second launch. See state/diskFiles.ts.
   */
+  const showPdf = useCallback((file: OpenPdf) => {
+    setPdf((previous) => {
+      if (previous?.src && previous.src !== file.src) URL.revokeObjectURL(previous.src);
+      return file;
+    });
+    rememberPdf(file);
+    setGreeting(false);
+  }, []);
+  const closePdf = useCallback(() => {
+    setPdf((previous) => {
+      if (previous?.src) URL.revokeObjectURL(previous.src);
+      return null;
+    });
+  }, []);
+  const changePdfMode = useCallback((mode: ReaderMode) => {
+    setPdfMode(mode);
+    setReaderMode(mode);
+  }, []);
+  const openRecentPdf = useCallback(
+    async (file: OpenPdf) => {
+      try {
+        const opened = await bridge?.readDocument?.(file.path);
+        if (opened?.kind === 'pdf') showPdf({ path: opened.path, name: opened.name });
+      } catch {
+        forgetPdf(file.path);
+        notify(`${file.name} has moved or been deleted.`);
+      }
+    },
+    [showPdf],
+  );
+
+  // Going to another page while reading over the whole window brings the
+  // page back with the PDF beside it, rather than leaving the choice hidden
+  // under the reader: the page asked for, the source kept. Not remembered —
+  // the next PDF still opens the way the last one was read.
+  const shownPage = useRef(library.selectedId);
+  useEffect(() => {
+    if (shownPage.current === library.selectedId) return;
+    shownPage.current = library.selectedId;
+    if (pdf && library.selectedId) setPdfMode('side');
+  }, [library.selectedId, pdf]);
+
+  /*
+    A PDF dropped anywhere on the window opens in the reader — the quickest
+    way there is from the folder it is already open in. Only a PDF is caught;
+    pictures and everything else still land wherever they are dropped.
+  */
+  useEffect(() => {
+    const carriesPdf = (event: DragEvent) =>
+      [...(event.dataTransfer?.items ?? [])].some((item) => item.kind === 'file' && item.type === 'application/pdf');
+    const onOver = (event: DragEvent) => {
+      if (!carriesPdf(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    };
+    const onDrop = (event: DragEvent) => {
+      const file = [...(event.dataTransfer?.files ?? [])].find(isPdfFile);
+      if (!file) return;
+      event.preventDefault();
+      event.stopPropagation();
+      showPdf(pdfFromFile(file));
+    };
+    window.addEventListener('dragover', onOver, true);
+    window.addEventListener('drop', onDrop, true);
+    return () => {
+      window.removeEventListener('dragover', onOver, true);
+      window.removeEventListener('drop', onDrop, true);
+    };
+  }, [showPdf]);
+
   const fileTarget = useRef<OpenTarget | null>(null);
   const [fileMenu, setFileMenu] = useState<{ x: number; y: number } | null>(null);
   fileTarget.current = {
@@ -242,14 +337,10 @@ function Workspace() {
     },
     refresh: library.refresh,
     select: (id) => {
-      setPdf(null);
       setGreeting(false);
       library.select(id);
     },
-    openPdf: (file) => {
-      setGreeting(false);
-      setPdf(file);
-    },
+    openPdf: (file) => showPdf(file),
   };
   const openFiles = useCallback(async (paths: string[]) => {
     for (const path of paths) {
@@ -278,14 +369,14 @@ function Workspace() {
 
   const saveCurrent = useCallback(async () => {
     const doc = library.selectedId ? library.byId.get(library.selectedId) : undefined;
-    if (!doc || greeting || pdf) return;
+    if (!doc || greeting || pdfCovers) return;
     try {
       const flush = flushRef.current;
       notify(await saveToDisk(doc.id, doc.title, flush ? () => flush(false) : null));
     } catch (error) {
       notify(error instanceof Error ? `Not saved: ${error.message}` : 'Not saved.');
     }
-  }, [library, greeting, pdf]);
+  }, [library, greeting, pdfCovers]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -368,7 +459,9 @@ function Workspace() {
         setImporting(true);
         return;
       }
-      if (ctrl && event.shiftKey && key.toLowerCase() === 'h') {
+      // The editor takes the chord first when words are selected — it is the
+      // yellow highlight there — and marks the event handled.
+      if (ctrl && event.shiftKey && key.toLowerCase() === 'h' && !event.defaultPrevented) {
         event.preventDefault();
         if (canBrowseHistory) setHistoryOpen(true);
         return;
@@ -460,6 +553,17 @@ function Workspace() {
     ...(isDesktop
       ? [{ label: 'Save', hint: 'Ctrl+S', disabled: !canBrowseHistory, onSelect: () => void saveCurrent() }]
       : []),
+    // Word's Recent list, for the sources: a PDF read last week is one click
+    // from here rather than a walk through the folders again.
+    ...(isDesktop
+      ? recentPdfs()
+          .slice(0, 4)
+          .map((file) => ({
+            label: file.name,
+            hint: 'PDF',
+            onSelect: () => void openRecentPdf(file),
+          }))
+      : []),
     { label: 'Import…', hint: 'Ctrl+Shift+I', onSelect: () => setImporting(true) },
     { label: 'Export…', hint: 'Ctrl+Shift+S', onSelect: () => setExporting(true) },
   ];
@@ -485,7 +589,12 @@ function Workspace() {
       {/* The column is opened only when the rail is actually drawn in it. Set
           from the preference alone, the welcome screen and the PDF reader were
           handed a 13.5rem column of nothing and sat off-centre. */}
-      <div className={`main${ready && !greeting && !pdf && railVisible ? ' has-rail' : ''}`}>
+      <div
+        className={`main${ready && !greeting && !pdf && railVisible ? ' has-rail' : ''}${
+          pdf ? (pdfCovers ? ' is-reading' : ' has-reader') : ''
+        }`}
+        style={pdfWidth > 0 ? ({ '--reader-width': `${pdfWidth}px` } as CSSProperties) : undefined}
+      >
         {/* The title bar of a window with no frame. `deep` means a press
             anywhere in here drags, except where Tauri stops of its own accord:
             it walks up from what was pressed and gives up at the first button,
@@ -613,11 +722,10 @@ function Workspace() {
         )}
 
         <div className="editor-host" ref={hostRef}>
-          {pdf && <PdfReader file={pdf} onClose={() => setPdf(null)} />}
           {ready && greeting && !pdf && (
             <Welcome onLeave={openedSomething} onOpenActivity={() => setActivityOpen(true)} />
           )}
-          {ready && !greeting && !pdf && (
+          {ready && !greeting && (
             <EditorPane
               onOpenHistory={() => setHistoryOpen(true)}
               sessionBaseline={sessionBaseline ?? totalWords}
@@ -643,6 +751,24 @@ function Workspace() {
             />
           )}
         </div>
+
+        {/* After the writing in the tree and in its own grid cell, so it is
+            the same element whether it sits beside the page or over it —
+            switching never reloads the PDF or loses your place in it. */}
+        {pdf && (
+          <PdfReader
+            file={pdf}
+            mode={pdfMode}
+            canSide={pageOpen}
+            onMode={changePdfMode}
+            onClose={closePdf}
+            onResize={setPdfWidth}
+            onResizeEnd={(width) => {
+              setPdfWidth(width);
+              setReaderWidth(width);
+            }}
+          />
+        )}
       </div>
 
       {/* Last in the tree so it is over everything, and only once there is
@@ -650,11 +776,13 @@ function Workspace() {
           greeting is still covering it until it is answered. Not held back
           by the notes rail: it is open by default, so waiting for it to close
           meant a first launch was never shown around at all. */}
-      {touring && ready && !greeting && !pdf && !trashOpen && !settingsOpen && !guideOpen && !activityOpen && !paletteOpen && !importing && !exporting && (
+      {touring && ready && !greeting && !pdfCovers && !trashOpen && !settingsOpen && !guideOpen && !activityOpen && !paletteOpen && !importing && !exporting && (
         <Tutorial onDone={() => setTouring(false)} />
       )}
 
       <Notices />
+
+      <Suspense fallback={null}>
 
       {settingsOpen && (
         <SettingsDialog
@@ -701,13 +829,11 @@ function Workspace() {
       {importing && (
         <ImportDialog
           onClose={() => setImporting(false)}
-          onOpenPdf={(file) => {
-            setGreeting(false);
-            setPdf(file);
-          }}
+          onOpenPdf={showPdf}
         />
       )}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
+      </Suspense>
     </div>
   );
 }

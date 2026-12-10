@@ -112,8 +112,11 @@ export interface PalmaNoteBridge {
     has them; the page checks before offering any of it. See documents.rs: the
     page can only reach a file the person picked, saved or opened from Explorer.
   */
-  /** Asks where, then has WebView2 print the page's print root to that file. */
-  printPdf?(fileName: string): Promise<WriteExportOutcome>;
+  /**
+   * Asks where, then has WebView2 print the page's print root to that file,
+   * on the paper given in inches.
+   */
+  printPdf?(fileName: string, page?: { width: number; height: number }): Promise<WriteExportOutcome>;
   /** Ctrl+O. Null when the picker was dismissed. */
   openDocument?(): Promise<OpenedDocument | null>;
   /** The files PalmaNote was launched to open, handed over once. */

@@ -2,8 +2,6 @@ import { bridge, isDesktop, type OpenedDocument } from '../data/bridge.ts';
 import { store } from '../data/index.ts';
 import { wordCountOf } from '../core/pmText.ts';
 import { fromBase64, mimeForName, storeImage } from '../editor/assets.ts';
-import { buildExport } from '../export/index.ts';
-import { planImport, runImport } from '../import/index.ts';
 import type { OpenPdf } from '../ui/PdfReader.tsx';
 
 /**
@@ -93,6 +91,9 @@ export async function openDocument(opened: OpenedDocument, target: OpenTarget): 
     target.select(existing);
     return;
   }
+  // Fetched on first use: reading a Word file is the importer's work, and
+  // nothing at launch needs it unless a file was handed over.
+  const { planImport, runImport } = await import('../import/index.ts');
   const plans = await planImport([
     opened.kind === 'docx'
       ? { path: opened.name, bytes: fromBase64(opened.bytes ?? '') }
@@ -130,6 +131,7 @@ export async function saveToDisk(
   if (!isDesktop || !bridge?.saveDocument || !bridge.saveDocumentAs) {
     return 'Saved — PalmaNote saves as you type.';
   }
+  const { buildExport } = await import('../export/index.ts');
   const result = await buildExport(store, {
     format: 'docx',
     scope: { kind: 'document', id: docId },

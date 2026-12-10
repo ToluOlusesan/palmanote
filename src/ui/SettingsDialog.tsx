@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 
+import { PAPERS, usePaper, type Paper } from '../state/paper.ts';
 import type { ThemeChoice } from '../state/theme.ts';
 import { useEffect, useRef } from 'react';
 
@@ -42,6 +43,8 @@ const THEMES: { id: ThemeChoice; label: string }[] = [
   { id: 'dark', label: 'Dark' },
 ];
 
+const PAPER_CHOICES: Paper[] = ['a4', 'letter'];
+
 export function SettingsDialog({
   theme,
   onTheme,
@@ -54,6 +57,7 @@ export function SettingsDialog({
   onOpenGuide: () => void;
 }) {
   const writing = useWritingSettings();
+  const [paper, setPaper] = usePaper();
   const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -123,6 +127,32 @@ export function SettingsDialog({
               </button>
             ))}
           </div>
+        </fieldset>
+
+        {/* The one page setup there is: which paper. Page view draws it, and
+            the .docx and the PDF are set on it, so all three agree. */}
+        <fieldset className="field">
+          <legend>Paper</legend>
+          <div
+            className="segmented"
+            role="radiogroup"
+            aria-label="Paper size"
+            style={{ '--at': PAPER_CHOICES.indexOf(paper), '--segments': PAPER_CHOICES.length } as CSSProperties}
+          >
+            {PAPER_CHOICES.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={paper === id}
+                className={`segment${paper === id ? ' is-on' : ''}`}
+                onClick={() => setPaper(id)}
+              >
+                {PAPERS[id].label}
+              </button>
+            ))}
+          </div>
+          <p className="setting-note paper-note">For page view, Word documents and PDFs, with one-inch margins.</p>
         </fieldset>
 
         {group('Writing', WRITING)}

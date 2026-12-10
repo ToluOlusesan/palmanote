@@ -22,7 +22,7 @@ a browser.
 | Window | frameless, custom caption buttons, remembered bounds | ordinary page |
 | Files out | native save/folder dialogs | File System Access API, else one zip |
 | Files in | native picker, whole folders walked in Rust | `<input type="file">`, `webkitRelativePath` |
-| PDF reading | yes, WebView2's own viewer | no |
+| PDF reading | yes, WebView2's own viewer, beside the page; recent PDFs in File | yes, Chromium's viewer — from Import or dropped on the window |
 | PDF export | yes, written by WebView2, no print dialog | no |
 | Files on disk | open .docx / .pdf / .md, `Ctrl+S` saves back to the .docx, Explorer opens files in it | `Ctrl+O` is the import dialog |
 | Backups | nightly `VACUUM INTO` Documents, last 30 kept | none — the note at the foot of the window says so |
@@ -349,11 +349,15 @@ set from the same schema.
 ### Page view
 
 `Ctrl+Alt+P` (Word's chord for Print Layout) or the page button at the end of
-the page bar. The page becomes US Letter at true size — 8.5in at 96px to the
-inch, an inch of margin — lying on a desk, with a band of desk every 11in where
-a page will end. It draws where pages fall rather than paginating: live
-pagination in an editable surface is a typesetter, and what the mode is for is
-knowing what the .docx and the PDF will look like. Remembered per machine
+the page bar. The page becomes the paper chosen in Settings — A4 (the default)
+or US Letter — at true size, 96px to the inch with an inch of margin all round,
+lying on a desk with a band of desk wherever a page ends. Text that would cross
+a page end moves to the next page's top margin ([pagination.ts](src/editor/pagination.ts)),
+and the last page is drawn whole. In a window narrower than the paper the page
+is zoomed down to fit, never squeezed, so its lines wrap where they will on
+paper. The .docx (`size` and margins) and the PDF (WebView2's page size and
+margins) are set on the same paper (`palmanote:paper`, [paper.ts](src/state/paper.ts)),
+so screen, Word and PDF agree. Page view itself is remembered per machine
 (`palmanote:page-view`). See `usePageView` in [EditorPane.tsx](src/ui/EditorPane.tsx).
 
 ### Tables
@@ -1197,14 +1201,24 @@ run property written as `w:val="false"` that would override a paragraph style.
 
 ## 16. Reading a PDF alongside
 
-Desktop only. [PdfReader.tsx](src/ui/PdfReader.tsx), `pick_pdf` in
+[PdfReader.tsx](src/ui/PdfReader.tsx), [pdfs.ts](src/state/pdfs.ts), `pick_pdf` in
 [main.rs](src-tauri/src/main.rs).
 
-Open a PDF in the main window to read beside the writing — from Import, with
-`Ctrl+O`, or by opening a .pdf from Explorer (see [Files on disk](#files-on-disk)). The viewer is the one
-already inside WebView2 (`mspdf.dll`), so zoom, search, print, page navigation
-and thumbnails all come free — bundling pdf.js would have been about half the
-size of the whole application.
+A PDF opens in a column beside the page — from Import, with `Ctrl+O`, from a
+recent PDF in the File menu, by opening a .pdf from Explorer (see
+[Files on disk](#files-on-disk)), or by dropping it anywhere on the window. The
+divider drags (double-click resets it) and the width is remembered; the arrows
+lay it over the whole window for a proper read, and `Esc` brings the page back.
+Choosing another page while reading full-window also brings the page back, PDF
+beside it. The frame is the same element in both layouts, so switching never
+reloads the PDF or loses the place in it. The notes rail steps aside while a
+PDF is open. The viewer is the one already inside WebView2, so zoom, search,
+print, page navigation and thumbnails all come free — bundling pdf.js would
+have been about half the size of the whole application.
+
+The browser build reads PDFs too, from a `blob:` address: picked in Import or
+dropped on the window. A dropped PDF on desktop is read the same way, and so
+is not added to the recent list — it has no path the shell was handed.
 
 Deliberately a reader, not a reading *feature*: no annotation, no text
 extraction, nothing enters the library. The asset-protocol scope is widened to
@@ -1395,7 +1409,7 @@ reachable from here.
 | `Ctrl+Shift+S` | export |
 | `Ctrl+Alt+P` | page view |
 | `Ctrl+Shift+I` | import |
-| `Ctrl+Shift+H` | history of this page |
+| `Ctrl+Shift+H` | history of this page — or yellow highlight, with words selected |
 | `Ctrl+Space` | a sticky note in the rail |
 | `Ctrl+Shift+Y` | your writing — opens and closes the chart |
 | `Ctrl+,` | settings |
@@ -1680,15 +1694,10 @@ Honest state, not a wish list.
   compile, type-check and are covered at their edges — the .docx round trip is
   unit-tested, the print root is laid out and printed by Chrome in a script —
   but `npm run desktop:smoke` runs against the real library, so it was not run.
-- **Page view draws page breaks; it does not paginate.** A break inside a
-  paragraph is shown, not moved, and Word may break a line or two differently.
+- **Page view's breaks are the browser's, not Word's.** Lines move to the
+  next page the way Print Layout moves them, but Word's own line breaking and
+  widow control may still put a line or two differently.
 
-- **`Ctrl+Shift+H` is bound twice.** [Highlight.ts](src/editor/Highlight.ts)
-  binds `Mod-Shift-h` to the yellow highlight, and
-  [App.tsx](src/app/App.tsx#L164) opens the History dialog on the same chord at
-  the window level. ProseMirror's keymap calls `preventDefault` but does not stop
-  propagation, so pressing it while the caret is in the editor should do both.
-  Read from the code, not observed — but it wants a decision either way.
 - **The docx output has not been opened in Word or Google Docs.** The XML is
   asserted structurally by the test suite; nobody has confirmed the navigation
   pane populates in the real application. That is the one export claim that is

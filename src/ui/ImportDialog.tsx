@@ -6,6 +6,7 @@ import { store } from '../data/index.ts';
 import { mimeForName, storeImage } from '../editor/assets.ts';
 import { planImport, runImport, type ImportPlan, type IncomingFile } from '../import/index.ts';
 import { useLibrary } from '../state/library.tsx';
+import { isPdfFile, pdfFromFile, type OpenPdf } from '../state/pdfs.ts';
 
 type Where = 'root' | 'inside';
 
@@ -39,7 +40,7 @@ export function ImportDialog({
   onOpenPdf,
 }: {
   onClose: () => void;
-  onOpenPdf: (file: { path: string; name: string }) => void;
+  onOpenPdf: (file: OpenPdf) => void;
 }) {
   const desktop = bridge;
   const library = useLibrary();
@@ -50,6 +51,7 @@ export function ImportDialog({
   // to be forty stray files is a lot to undo one Backspace at a time.
   const [plan, setPlan] = useState<ImportPlan[] | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const pdfInput = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLDivElement>(null);
 
   const current = library.selectedId ? library.byId.get(library.selectedId) : undefined;
@@ -262,31 +264,48 @@ export function ImportDialog({
           </div>
         </fieldset>
 
-        {desktop && (
-          <fieldset className="field">
-            <legend>Read alongside</legend>
-            <p className="dialog-body">
-              Open a PDF here in PalmaNote — research to read beside the writing. It is not
-              brought into the library and nothing is converted.
-            </p>
-            <div className="dialog-actions">
-              <button
-                type="button"
-                className="btn"
-                disabled={busy}
-                onClick={() =>
-                  void desktop.pickPdf().then((file) => {
-                    if (!file) return;
-                    onOpenPdf(file);
-                    onClose();
-                  })
+        <fieldset className="field">
+          <legend>Read alongside</legend>
+          <p className="dialog-body">
+            Open a PDF beside the page — research to read while you write. It is not brought
+            into the library and nothing is converted. You can also drop a PDF anywhere on the
+            window{desktop ? ', or open one with Ctrl+O' : ''}.
+          </p>
+          <div className="dialog-actions">
+            <button
+              type="button"
+              className="btn"
+              disabled={busy}
+              onClick={() => {
+                if (!desktop) {
+                  pdfInput.current?.click();
+                  return;
                 }
-              >
-                Open a PDF
-              </button>
-            </div>
-          </fieldset>
-        )}
+                void desktop.pickPdf().then((file) => {
+                  if (!file) return;
+                  onOpenPdf(file);
+                  onClose();
+                });
+              }}
+            >
+              Open a PDF
+            </button>
+            {!desktop && (
+              <input
+                ref={pdfInput}
+                type="file"
+                hidden
+                accept=".pdf,application/pdf"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file || !isPdfFile(file)) return;
+                  onOpenPdf(pdfFromFile(file));
+                  onClose();
+                }}
+              />
+            )}
+          </div>
+        </fieldset>
 
         {desktop && (
           <fieldset className="field">

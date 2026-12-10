@@ -14,6 +14,7 @@ import { inflateRawSync } from 'node:zlib';
 
 import { docFromPlainText } from '../core/pmText.ts';
 import type { DocumentMeta, PMDoc } from '../core/types.ts';
+import { PAPERS } from '../state/paper.ts';
 import { docxFromWalk, type ManuscriptDetails } from './docx.ts';
 import type { Walk, WalkedDocument } from './walk.ts';
 
@@ -200,6 +201,18 @@ test('reading copy shares the structure and drops the manuscript furniture', asy
     ![...files.keys()].some((name) => name.startsWith('word/header')),
     'reading copies have no running header',
   );
+});
+
+test('the page is the paper page view draws, with its inch of margin', async () => {
+  const pageSize = (xml: string) => /<w:pgSz w:w="(\d+)" w:h="(\d+)"/.exec(xml)?.slice(1).map(Number);
+  const a4 = unzip(await docxFromWalk(WALK, 'file', DETAILS, new Map(), PAPERS.a4)).get('word/document.xml')!;
+  const letter = unzip(await docxFromWalk(WALK, 'file', DETAILS, new Map(), PAPERS.letter)).get(
+    'word/document.xml',
+  )!;
+  // Twips: 1440 to the inch. A4 is 11906 × 16838 in Word's own files.
+  assert.deepEqual(pageSize(a4), [11906, 16838]);
+  assert.deepEqual(pageSize(letter), [12240, 15840]);
+  assert.match(a4, /<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/);
 });
 
 test('styles are declared once, in the styles part', async () => {

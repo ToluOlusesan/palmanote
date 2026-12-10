@@ -464,7 +464,11 @@ async fn restore_snapshot(app: tauri::AppHandle, window: WebviewWindow) -> Resul
 /// extraction, no PDFs in the tree. The scope is widened one file at a time,
 /// by the person who picked it, rather than opened to the disk.
 #[tauri::command]
-async fn pick_pdf(window: WebviewWindow, app: tauri::AppHandle) -> Result<Option<OpenedFile>, String> {
+async fn pick_pdf(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, App>,
+) -> Result<Option<OpenedFile>, String> {
     let documents = window.path().document_dir().unwrap_or_else(|_| PathBuf::from("."));
     let chosen = window
         .dialog()
@@ -478,6 +482,9 @@ async fn pick_pdf(window: WebviewWindow, app: tauri::AppHandle) -> Result<Option
     app.asset_protocol_scope()
         .allow_file(&path)
         .map_err(|e| e.to_string())?;
+    // Kept with the other files handed over, so File > a recent PDF can open
+    // it again next week through `read_document` without asking twice.
+    state.files.remember(&path);
 
     Ok(Some(OpenedFile {
         name: path

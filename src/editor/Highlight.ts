@@ -128,7 +128,10 @@ export const Highlight = Mark.create({
 
   addKeyboardShortcuts() {
     return {
-      'Mod-Shift-h': () => this.editor.commands.toggleHighlight('yellow'),
+      // Only over words held. With nothing selected the same chord is
+      // History's (App.tsx), and both used to fire at once.
+      'Mod-Shift-h': () =>
+        !this.editor.state.selection.empty && this.editor.commands.toggleHighlight('yellow'),
     };
   },
 });

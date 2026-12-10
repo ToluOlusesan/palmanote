@@ -36,6 +36,8 @@ import {
   convertInchesToTwip,
 } from 'docx';
 
+import { MARGIN_INCHES, PAPERS, type PaperSize } from '../state/paper.ts';
+
 import { toneOf, type HighlightTone } from '../editor/Highlight.ts';
 import { pointsOf } from '../editor/textFormat.ts';
 import type { PMDoc, PMNode } from '../core/types.ts';
@@ -107,11 +109,12 @@ export interface ExportAsset {
 }
 
 /**
- * Word measures pictures in points, and a page has about 6.5 inches of them
- * between the margins. Anything wider is scaled down to fit; anything narrower
- * is left at its own size rather than blown up to fill the line.
+ * Word measures pictures in points, and a picture may be as wide as the space
+ * between the margins of the paper it is set on. Anything wider is scaled down
+ * to fit; anything narrower is left at its own size rather than blown up to
+ * fill the line. Set per run, from the paper and the preset's margins.
  */
-const MAX_IMAGE_POINTS = 6.5 * 72;
+let maxImagePoints = 6.5 * 72;
 
 /** CSS pixels to points, the ratio every screenshot on a normal display uses. */
 const POINTS_PER_PIXEL = 0.75;
@@ -123,9 +126,15 @@ export async function docxFromWalk(
   preset: DocxPreset,
   details: ManuscriptDetails,
   assets: Map<string, ExportAsset> = new Map(),
+  sheet: PaperSize = PAPERS.a4,
 ): Promise<Uint8Array> {
   const manuscript = preset === 'manuscript';
   const asFile = preset === 'file';
+  // Manuscript convention and a saved file both keep Word's inch all round —
+  // the file is what page view shows, so it is set on the same margins.
+  // Reading copies breathe a little wider at the sides.
+  const side = manuscript || asFile ? MARGIN_INCHES : 1.25;
+  maxImagePoints = (sheet.width - 2 * side) * 72;
   const children: DocxBlock[] = [];
   // The walk is depth-first and synchronous all the way down; threading a map
   // through nine functions to reach one `case` would cost more than it says.
@@ -147,19 +156,18 @@ export async function docxFromWalk(
       {
         properties: {
           page: {
-            margin: manuscript
-              ? {
-                  top: convertInchesToTwip(1),
-                  right: convertInchesToTwip(1),
-                  bottom: convertInchesToTwip(1),
-                  left: convertInchesToTwip(1),
-                }
-              : {
-                  top: convertInchesToTwip(1),
-                  right: convertInchesToTwip(1.25),
-                  bottom: convertInchesToTwip(1),
-                  left: convertInchesToTwip(1.25),
-                },
+            // Rounded rather than truncated, which is what
+            // convertInchesToTwip does: Word's own A4 is 11906 × 16838.
+            size: {
+              width: Math.round(sheet.width * 1440),
+              height: Math.round(sheet.height * 1440),
+            },
+            margin: {
+              top: convertInchesToTwip(MARGIN_INCHES),
+              right: convertInchesToTwip(side),
+              bottom: convertInchesToTwip(MARGIN_INCHES),
+              left: convertInchesToTwip(side),
+            },
           },
           titlePage: manuscript,
         },
@@ -314,7 +322,7 @@ function block(node: PMNode, out: DocxBlock[], manuscript: boolean, level: numbe
       // the one you can attach to an email without losing half of it.
       const asset = assetsForRun.get(String(node.attrs?.id ?? ''));
       if (!asset) return;
-      const scale = Math.min(1, MAX_IMAGE_POINTS / (asset.width * POINTS_PER_PIXEL));
+      const scale = Math.min(1, maxImagePoints / (asset.width * POINTS_PER_PIXEL));
       out.push(
         new Paragraph({
           alignment: AlignmentType.CENTER,

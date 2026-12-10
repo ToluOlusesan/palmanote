@@ -15,11 +15,32 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::types::WriteOutcome;
 
+/// The paper, in inches.
+#[derive(Clone, Copy)]
+struct Sheet {
+    width: f64,
+    height: f64,
+}
+
+/// Word's default, and page view's: an inch on every side.
+const MARGIN: f64 = 1.0;
+
 /// Long enough for a library of a few hundred pages to lay out.
 const PRINT_TIMEOUT: Duration = Duration::from_secs(180);
 
 #[tauri::command]
-pub async fn print_pdf(window: WebviewWindow, file_name: String) -> Result<WriteOutcome, String> {
+pub async fn print_pdf(
+    window: WebviewWindow,
+    file_name: String,
+    page_width: Option<f64>,
+    page_height: Option<f64>,
+) -> Result<WriteOutcome, String> {
+    // The paper page view draws (state/paper.ts), in inches; A4 when the
+    // page is older than the question.
+    let sheet = Sheet {
+        width: page_width.filter(|w| (1.0..=50.0).contains(w)).unwrap_or(210.0 / 25.4),
+        height: page_height.filter(|h| (1.0..=50.0).contains(h)).unwrap_or(297.0 / 25.4),
+    };
     let documents = window.path().document_dir().unwrap_or_else(|_| PathBuf::from("."));
     let chosen = window
         .dialog()
@@ -32,7 +53,7 @@ pub async fn print_pdf(window: WebviewWindow, file_name: String) -> Result<Write
     let Some(path) = chosen.and_then(|p| p.into_path().ok()) else {
         return Ok(WriteOutcome::cancelled());
     };
-    print_to(&window, &path).await?;
+    print_to(&window, &path, sheet).await?;
     Ok(WriteOutcome {
         written: 1,
         location: Some(path.to_string_lossy().to_string()),
@@ -41,7 +62,7 @@ pub async fn print_pdf(window: WebviewWindow, file_name: String) -> Result<Write
 }
 
 #[cfg(windows)]
-async fn print_to(window: &WebviewWindow, path: &Path) -> Result<(), String> {
+async fn print_to(window: &WebviewWindow, path: &Path, sheet: Sheet) -> Result<(), String> {
     use std::sync::mpsc;
     use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment6, ICoreWebView2_7};
     use webview2_com::PrintToPdfCompletedHandler;
@@ -66,11 +87,15 @@ async fn print_to(window: &WebviewWindow, path: &Path) -> Result<(), String> {
                     settings.SetShouldPrintHeaderAndFooter(false)?;
                     // Highlights and covers are backgrounds.
                     settings.SetShouldPrintBackgrounds(true)?;
-                    // Inches, which is what WebView2 takes them in.
-                    settings.SetMarginTop(0.8)?;
-                    settings.SetMarginBottom(0.8)?;
-                    settings.SetMarginLeft(0.8)?;
-                    settings.SetMarginRight(0.8)?;
+                    // Inches, which is what WebView2 takes them in — the
+                    // same sheet and margins page view draws, so the PDF
+                    // breaks where the screen said it would.
+                    settings.SetPageWidth(sheet.width)?;
+                    settings.SetPageHeight(sheet.height)?;
+                    settings.SetMarginTop(MARGIN)?;
+                    settings.SetMarginBottom(MARGIN)?;
+                    settings.SetMarginLeft(MARGIN)?;
+                    settings.SetMarginRight(MARGIN)?;
                     let handler = PrintToPdfCompletedHandler::create(Box::new(move |result, ok| {
                         let _ = done.send(match result {
                             Ok(()) if ok => Ok(()),
@@ -95,6 +120,6 @@ async fn print_to(window: &WebviewWindow, path: &Path) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-async fn print_to(_window: &WebviewWindow, _path: &Path) -> Result<(), String> {
+async fn print_to(_window: &WebviewWindow, _path: &Path, _sheet: Sheet) -> Result<(), String> {
     Err("PDF export is written by WebView2, which is Windows only.".into())
 }
